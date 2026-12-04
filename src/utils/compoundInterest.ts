@@ -48,9 +48,23 @@ export interface CompoundInterestResult {
     events: LedgerEvent[];
 }
 
+type CheckpointKind = 'REPAYMENT' | 'JUNE_30';
+
+interface Checkpoint {
+    date: Date;
+    iso: string;
+    ms: number;
+    kind: CheckpointKind;
+    order: number;
+    amount?: Decimal;
+}
+
 const ZERO = new Decimal(0);
 const DAYS_IN_YEAR = new Decimal(365);
 const MS_PER_DAY = 86_400_000;
+const MIN_YEAR = 1900;
+const MAX_YEAR = 2100;
+const MAX_SPAN_YEARS = 100;
 
 function parseUtcDate(isoDate: string): Date {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
@@ -79,8 +93,76 @@ function formatUtcDate(utcDate: Date): string {
     return `${y}-${m}-${d}`;
 }
 
-function isJune30(utcDate: Date): boolean {
-    return utcDate.getUTCMonth() === 5 && utcDate.getUTCDate() === 30;
+function validateYearGuard(start: Date, end: Date): void {
+    const startYear = start.getUTCFullYear();
+    const endYear = end.getUTCFullYear();
+
+    if (
+        startYear < MIN_YEAR ||
+        startYear > MAX_YEAR ||
+        endYear < MIN_YEAR ||
+        endYear > MAX_YEAR
+    ) {
+        throw new Error(
+            `Dates must have a year between ${MIN_YEAR} and ${MAX_YEAR}.`
+        );
+    }
+
+    if (Math.abs(endYear - startYear) > MAX_SPAN_YEARS) {
+        throw new Error(
+            `Date span cannot exceed ${MAX_SPAN_YEARS} years.`
+        );
+    }
+}
+
+function buildCheckpoints(
+    start: Date,
+    end: Date,
+    repayments: LoanRepayment[]
+): Checkpoint[] {
+    const checkpoints: Checkpoint[] = [];
+
+    // 1. Repayments within inclusive [start, end] (order = 0: runs before June 30)
+    for (const rep of repayments) {
+        const repDate = parseUtcDate(rep.date);
+        const amount = new Decimal(rep.amount || 0);
+        if (amount.lt(ZERO)) {
+            throw new Error(`Repayment amount on ${rep.date} cannot be negative.`);
+        }
+        if (amount.isZero()) continue;
+
+        if (repDate.getTime() < start.getTime() || repDate.getTime() > end.getTime()) {
+            continue;
+        }
+
+        checkpoints.push({
+            date: repDate,
+            iso: formatUtcDate(repDate),
+            ms: repDate.getTime(),
+            kind: 'REPAYMENT',
+            order: 0,
+            amount,
+        });
+    }
+
+    // 2. June 30 capitalization dates within inclusive [start, end] (order = 1)
+    for (let year = start.getUTCFullYear(); year <= end.getUTCFullYear(); year += 1) {
+        const june30 = new Date(Date.UTC(year, 5, 30)); // Month 5 = June
+        const ms = june30.getTime();
+        if (ms >= start.getTime() && ms <= end.getTime()) {
+            checkpoints.push({
+                date: june30,
+                iso: formatUtcDate(june30),
+                ms,
+                kind: 'JUNE_30',
+                order: 1,
+            });
+        }
+    }
+
+    // Sort chronologically; on the same date, REPAYMENT (0) comes before JUNE_30 (1)
+    checkpoints.sort((a, b) => a.ms - b.ms || a.order - b.order);
+    return checkpoints;
 }
 
 function toMoney(value: Decimal): string {
@@ -97,6 +179,8 @@ export function calculateCompoundInterest(
         throw new Error('currentDate cannot be earlier than openingDate.');
     }
 
+    validateYearGuard(start, end);
+
     const initialPrincipal = new Decimal(input.principal || 0);
     if (initialPrincipal.lt(ZERO)) {
         throw new Error('Initial principal cannot be negative.');
@@ -108,83 +192,63 @@ export function calculateCompoundInterest(
     }
 
     const dailyRate = annualRate.div(DAYS_IN_YEAR);
-
-    // Group valid repayments within [openingDate, currentDate] by YYYY-MM-DD
-    const repaymentsByDate = new Map<string, Decimal[]>();
-    for (const rep of input.repayments ?? []) {
-        const repDate = parseUtcDate(rep.date);
-        const amount = new Decimal(rep.amount || 0);
-        if (amount.lt(ZERO)) {
-            throw new Error(`Repayment amount on ${rep.date} cannot be negative.`);
-        }
-        if (amount.isZero()) continue;
-
-        // Ignore repayments outside the inclusive [openingDate, currentDate] window
-        if (repDate.getTime() < start.getTime() || repDate.getTime() > end.getTime()) {
-            continue;
-        }
-
-        const key = formatUtcDate(repDate);
-        const existing = repaymentsByDate.get(key) ?? [];
-        existing.push(amount);
-        repaymentsByDate.set(key, existing);
-    }
+    const checkpoints = buildCheckpoints(start, end, input.repayments ?? []);
 
     let principal = initialPrincipal;
     let accruedInterest = ZERO;
     let totalInterestAccrued = ZERO;
     let totalInterestPaid = ZERO;
     let totalPrincipalRepaid = ZERO;
-    let totalAccrualDays = 0;
+
+    // Inclusive window [start, end] always includes start itself as 1 day
+    let totalAccrualDays = 1;
+    let cursorMs = start.getTime();
     const events: LedgerEvent[] = [];
 
-    for (let ms = start.getTime(); ms <= end.getTime(); ms += MS_PER_DAY) {
-        const currentDay = new Date(ms);
-        const isoDay = formatUtcDate(currentDay);
-        totalAccrualDays += 1;
+    const accrueDays = (days: number) => {
+        if (days <= 0) return;
+        totalAccrualDays += days;
+        const intervalInterest = principal.times(dailyRate).times(days);
+        accruedInterest = accruedInterest.plus(intervalInterest);
+        totalInterestAccrued = totalInterestAccrued.plus(intervalInterest);
+    };
 
-        // 1. Daily accrual on active principal (Actual/365, inclusive day)
-        const dayInterest = principal.times(dailyRate);
-        accruedInterest = accruedInterest.plus(dayInterest);
-        totalInterestAccrued = totalInterestAccrued.plus(dayInterest);
+    for (const cp of checkpoints) {
+        // Advance from cursorMs up to cp.ms (days between the two dates)
+        const deltaDays = Math.round((cp.ms - cursorMs) / MS_PER_DAY);
+        accrueDays(deltaDays);
+        cursorMs = cp.ms;
 
-        // 2. Apply repayments on this date BEFORE June 30 capitalization
-        const dayRepayments = repaymentsByDate.get(isoDay);
-        if (dayRepayments) {
-            for (const payment of dayRepayments) {
-                const paidInterest = Decimal.min(accruedInterest, payment);
-                accruedInterest = accruedInterest.minus(paidInterest);
-                totalInterestPaid = totalInterestPaid.plus(paidInterest);
+        if (cp.kind === 'REPAYMENT' && cp.amount) {
+            const payment = cp.amount;
+            const paidInterest = Decimal.min(accruedInterest, payment);
+            accruedInterest = accruedInterest.minus(paidInterest);
+            totalInterestPaid = totalInterestPaid.plus(paidInterest);
 
-                const remainingAfterInterest = payment.minus(paidInterest);
-                // Guard against negative principal
-                const paidPrincipal = Decimal.min(principal, remainingAfterInterest);
-                principal = principal.minus(paidPrincipal);
-                if (principal.lt(ZERO)) {
-                    principal = ZERO;
-                }
-                totalPrincipalRepaid = totalPrincipalRepaid.plus(paidPrincipal);
-
-                events.push({
-                    date: isoDay,
-                    type: 'REPAYMENT',
-                    repaymentAmount: toMoney(payment),
-                    appliedToInterest: toMoney(paidInterest),
-                    appliedToPrincipal: toMoney(paidPrincipal),
-                    accruedInterestAfter: toMoney(accruedInterest),
-                    principalAfter: toMoney(principal),
-                });
+            const remainingAfterInterest = payment.minus(paidInterest);
+            const paidPrincipal = Decimal.min(principal, remainingAfterInterest);
+            principal = principal.minus(paidPrincipal);
+            if (principal.lt(ZERO)) {
+                principal = ZERO;
             }
-        }
+            totalPrincipalRepaid = totalPrincipalRepaid.plus(paidPrincipal);
 
-        // 3. Capitalize accrued interest into principal on June 30
-        if (isJune30(currentDay)) {
+            events.push({
+                date: cp.iso,
+                type: 'REPAYMENT',
+                repaymentAmount: toMoney(payment),
+                appliedToInterest: toMoney(paidInterest),
+                appliedToPrincipal: toMoney(paidPrincipal),
+                accruedInterestAfter: toMoney(accruedInterest),
+                principalAfter: toMoney(principal),
+            });
+        } else if (cp.kind === 'JUNE_30') {
             const capitalized = accruedInterest;
             principal = principal.plus(capitalized);
             accruedInterest = ZERO;
 
             events.push({
-                date: isoDay,
+                date: cp.iso,
                 type: 'JUNE_30_CAPITALIZATION',
                 capitalizedInterest: toMoney(capitalized),
                 accruedInterestAfter: toMoney(accruedInterest),
@@ -192,6 +256,10 @@ export function calculateCompoundInterest(
             });
         }
     }
+
+    // Accrue remaining days from the last checkpoint to inclusive end
+    const trailingDays = Math.round((end.getTime() - cursorMs) / MS_PER_DAY);
+    accrueDays(trailingDays);
 
     return {
         totalAccrualDays,

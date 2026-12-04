@@ -4,6 +4,32 @@ import type {
     ValidationErrors,
 } from '../utils/formatters';
 
+interface FieldErrorProps {
+    message?: string;
+}
+
+function FieldError({ message }: FieldErrorProps) {
+    return (
+        <p
+            aria-live="polite"
+            // role={message ? 'alert' : undefined}
+            className="mt-1 min-h-5 truncate text-xs leading-5 text-rose-600"
+            title={message}
+        >
+            {message ?? ''}
+        </p>
+    );
+}
+
+function getInputClassName(hasError: boolean): string {
+    return [
+        'mt-1 block w-full rounded-lg border px-3 py-2 text-sm shadow-2xs outline-none transition',
+        hasError
+            ? 'border-rose-500 text-rose-950 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20'
+            : 'border-slate-300 text-slate-900 focus:border-slate-500 focus:ring-2 focus:ring-slate-500/20',
+    ].join(' ');
+}
+
 interface LoanCalculatorFormProps {
     draft: CalculatorFormDraft;
     errors: ValidationErrors | null;
@@ -66,11 +92,10 @@ export function LoanCalculatorForm({
                         value={draft.principal}
                         onChange={(e) => onFieldChange('principal', e.target.value)}
                         placeholder="e.g., 1,00,000"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                        aria-invalid={Boolean(errors?.principal)}
+                        className={getInputClassName(Boolean(errors?.principal))}
                     />
-                    {errors?.principal && (
-                        <p className="mt-1 text-xs text-red-600">{errors.principal}</p>
-                    )}
+                    <FieldError message={errors?.principal} />
                 </div>
 
                 <div>
@@ -86,14 +111,11 @@ export function LoanCalculatorForm({
                         inputMode="decimal"
                         value={draft.annualRatePercent}
                         onChange={(e) => onFieldChange('annualRatePercent', e.target.value)}
-                        placeholder="e.g., 9.00"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                        placeholder="e.g., 12.50"
+                        aria-invalid={Boolean(errors?.annualRatePercent)}
+                        className={getInputClassName(Boolean(errors?.annualRatePercent))}
                     />
-                    {errors?.annualRatePercent && (
-                        <p className="mt-1 text-xs text-red-600">
-                            {errors.annualRatePercent}
-                        </p>
-                    )}
+                    <FieldError message={errors?.annualRatePercent} />
                 </div>
 
                 <div>
@@ -108,11 +130,10 @@ export function LoanCalculatorForm({
                         type="date"
                         value={draft.openingDate}
                         onChange={(e) => onFieldChange('openingDate', e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                        aria-invalid={Boolean(errors?.openingDate)}
+                        className={getInputClassName(Boolean(errors?.openingDate))}
                     />
-                    {errors?.openingDate && (
-                        <p className="mt-1 text-xs text-red-600">{errors.openingDate}</p>
-                    )}
+                    <FieldError message={errors?.openingDate} />
                 </div>
 
                 <div>
@@ -127,11 +148,10 @@ export function LoanCalculatorForm({
                         type="date"
                         value={draft.currentDate}
                         onChange={(e) => onFieldChange('currentDate', e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
+                        aria-invalid={Boolean(errors?.currentDate)}
+                        className={getInputClassName(Boolean(errors?.currentDate))}
                     />
-                    {errors?.currentDate && (
-                        <p className="mt-1 text-xs text-red-600">{errors.currentDate}</p>
-                    )}
+                    <FieldError message={errors?.currentDate} />
                 </div>
             </div>
 
@@ -169,70 +189,75 @@ export function LoanCalculatorForm({
                                     key={rep.id}
                                     className="rounded-lg border border-slate-200 bg-slate-50/60 p-3"
                                 >
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-                                        <div>
-                                            <label
-                                                htmlFor={`rep-date-${rep.id}`}
-                                                className="mb-1 block text-xs font-medium text-slate-700"
+                                    <div>
+                                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                                            <div>
+                                                <label
+                                                    htmlFor={`rep-date-${rep.id}`}
+                                                    className="mb-1 block text-xs font-medium text-slate-700"
+                                                >
+                                                    Repayment #{index + 1} Date
+                                                </label>
+                                                <input
+                                                    id={`rep-date-${rep.id}`}
+                                                    type="date"
+                                                    value={rep.date}
+                                                    onChange={(e) =>
+                                                        onRepaymentChange(rep.id, 'date', e.target.value)
+                                                    }
+                                                    aria-invalid={Boolean(errors?.repayments[rep.id]?.date)}
+                                                    className={getInputClassName(Boolean(errors?.repayments[rep.id]?.date))}
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label
+                                                    htmlFor={`rep-amount-${rep.id}`}
+                                                    className="mb-1 block text-xs font-medium text-slate-700"
+                                                >
+                                                    Amount (BDT)
+                                                </label>
+                                                <input
+                                                    id={`rep-amount-${rep.id}`}
+                                                    type="text"
+                                                    inputMode="decimal"
+                                                    value={rep.amount}
+                                                    onChange={(e) =>
+                                                        onRepaymentChange(rep.id, 'amount', e.target.value)
+                                                    }
+                                                    placeholder="e.g., 15,000"
+                                                    aria-invalid={Boolean(errors?.repayments[rep.id]?.amount)}
+                                                    className={getInputClassName(Boolean(errors?.repayments[rep.id]?.amount))}
+                                                />
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => onRemoveRepayment(rep.id)}
+                                                className="h-10 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-600 transition hover:bg-red-50"
                                             >
-                                                Repayment #{index + 1} Date
-                                            </label>
-                                            <input
-                                                id={`rep-date-${rep.id}`}
-                                                type="date"
-                                                value={rep.date}
-                                                onChange={(e) =>
-                                                    onRepaymentChange(rep.id, 'date', e.target.value)
-                                                }
-                                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
-                                            />
+                                                Remove
+                                            </button>
                                         </div>
 
-                                        <div>
-                                            <label
-                                                htmlFor={`rep-amount-${rep.id}`}
-                                                className="mb-1 block text-xs font-medium text-slate-700"
-                                            >
-                                                Amount (BDT)
-                                            </label>
-                                            <input
-                                                id={`rep-amount-${rep.id}`}
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={rep.amount}
-                                                onChange={(e) =>
-                                                    onRepaymentChange(rep.id, 'amount', e.target.value)
-                                                }
-                                                placeholder="e.g., 15,000"
-                                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
-                                            />
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => onRemoveRepayment(rep.id)}
-                                            className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-50"
-                                        >
-                                            Remove
-                                        </button>
+                                        {(repErr?.date || repErr?.amount) && (
+                                            <div className="mt-1 grid grid-cols-1 gap-4 sm:grid-cols-[1fr_1fr_auto]">
+                                                <div>
+                                                    <FieldError message={repErr?.date} />
+                                                </div>
+                                                <div>
+                                                    <FieldError message={repErr?.amount} />
+                                                </div>
+                                                <div className="hidden sm:block" />
+                                            </div>
+                                        )}
                                     </div>
-
-                                    {(repErr?.date || repErr?.amount) && (
-                                        <div className="mt-1.5 space-y-0.5">
-                                            {repErr.date && (
-                                                <p className="text-xs text-red-600">{repErr.date}</p>
-                                            )}
-                                            {repErr.amount && (
-                                                <p className="text-xs text-red-600">{repErr.amount}</p>
-                                            )}
-                                        </div>
-                                    )}
                                 </div>
                             );
                         })}
-                    </div>
+                    </div >
                 )}
-            </div>
-        </section>
+            </div >
+        </section >
     );
 }

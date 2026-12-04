@@ -5,17 +5,30 @@ interface LoanSummaryCardsProps {
     result: CompoundInterestResult | null;
 }
 
+function SummaryCardSkeleton() {
+    return (
+        <div
+            aria-hidden="true"
+            className="animate-pulse rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+        >
+            <div className="h-3 w-24 rounded bg-slate-400" />
+            <div className="mt-3 h-7 w-36 rounded bg-slate-400" />
+            <div className="mt-2 h-3 w-20 rounded bg-slate-400" />
+        </div>
+    );
+}
+
 export function LoanSummaryCards({ result }: LoanSummaryCardsProps) {
     if (!result) {
         return (
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-lg font-semibold text-slate-900">
-                    Position Summary
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                    Fix any highlighted input errors to view principal, accrued interest,
-                    and total balance as of the selected date.
-                </p>
+            <section
+                aria-label="Loan summary loading"
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+            >
+                <SummaryCardSkeleton />
+                <SummaryCardSkeleton />
+                <SummaryCardSkeleton />
+                <SummaryCardSkeleton />
             </section>
         );
     }

@@ -41,6 +41,16 @@ export function isValidIsoDate(value: string): boolean {
     );
 }
 
+export function isValidRepaymentDate(value: string, openingDate: string, currentDate: string): boolean {
+    if (!isValidIsoDate(value)) return false;
+
+    const date = new Date(value);
+    const opening = new Date(openingDate);
+    const current = new Date(currentDate);
+
+    return date >= opening && date <= current;
+}
+
 /**
  * Parses a user-entered numeric string into a finite Decimal without throwing.
  * Returns null when empty or non-numeric.
@@ -125,7 +135,7 @@ export function validateCalculatorDraft(draft: CalculatorFormDraft): {
     const validRepayments: LoanRepayment[] = [];
     for (const rep of draft.repayments) {
         const repErrors: { date?: string; amount?: string } = {};
-        const repDateValid = isValidIsoDate(rep.date);
+        const repDateValid = isValidRepaymentDate(rep.date, draft.openingDate, draft.currentDate);
         const repAmountDec = parseDecimalInput(rep.amount);
 
         if (!repDateValid) {
