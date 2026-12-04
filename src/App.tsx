@@ -81,7 +81,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 py-8 text-slate-900">
+    <div className="min-h-screen no-scrollbar overflow-y-auto bg-slate-50 py-8 text-slate-900">
       <main className="mx-auto max-w-5xl space-y-6 px-4 sm:px-6">
         <header className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
